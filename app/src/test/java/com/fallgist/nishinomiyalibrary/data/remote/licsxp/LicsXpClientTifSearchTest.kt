@@ -496,6 +496,73 @@ class LicsXpClientTifSearchTest {
     }
 
     @Test
+    fun `実行の応答が書誌詳細なら1件の結果にして並べ替えを送らない`() = runBlocking {
+        server.enqueue(html(fixture("tif_search_form.html"), setCookie = true))
+        server.enqueue(html(fixture("tif_search_single_hit_detail.html")))
+
+        val page = client().search(SearchQuery.keywordOnly("閲覧厳禁").copy(sort = publishedDesc))
+
+        assertEquals(1, page.totalCount)
+        assertFalse(page.hasNext)
+        assertNull(page.currentSort)
+        val hit = page.hits.single()
+        assertEquals("1000001942401", hit.tilcod)
+        assertEquals("2025/09", hit.publishedYearMonth)
+        assertEquals(false, hit.lendable)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun `1件の書誌詳細で2ページ目を求められたら空を返す`() = runBlocking {
+        server.enqueue(html(fixture("tif_search_form.html"), setCookie = true))
+        server.enqueue(html(fixture("tif_search_single_hit_detail.html")))
+
+        val page = client().search(SearchQuery.keywordOnly("閲覧厳禁"), page = 2)
+
+        assertTrue(page.hits.isEmpty())
+        assertFalse(page.hasNext)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun `1件の書誌詳細で貸出可のみなら貸出不可の書誌は空になり在庫状況を送らない`() = runBlocking {
+        server.enqueue(html(fixture("tif_search_form.html"), setCookie = true))
+        server.enqueue(html(fixture("tif_search_single_hit_detail.html")))
+
+        val page = client().search(SearchQuery.keywordOnly("閲覧厳禁").copy(stock = StockFilter.LENDABLE_ONLY))
+
+        assertTrue(page.hits.isEmpty())
+        assertEquals(0, page.totalCount)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun `1件の書誌詳細で館内閲覧のみなら帯出可だけの書誌は空になる`() = runBlocking {
+        server.enqueue(html(fixture("tif_search_form.html"), setCookie = true))
+        server.enqueue(html(fixture("tif_search_single_hit_detail.html")))
+
+        val page = client().search(SearchQuery.keywordOnly("閲覧厳禁").copy(stock = StockFilter.READING_ROOM_ONLY))
+
+        assertTrue(page.hits.isEmpty())
+    }
+
+    @Test
+    fun `在庫状況の応答が書誌詳細ならその1件をそのまま返す`() = runBlocking {
+        server.enqueue(html(fixture("tif_search_form.html"), setCookie = true))
+        server.enqueue(html(fixture("tif_search_result.html")))
+        server.enqueue(html(fixture("tif_search_single_hit_detail.html")))
+
+        val page = client().search(
+            SearchQuery.keywordOnly("a").copy(stock = StockFilter.LENDABLE_ONLY, sort = publishedDesc),
+        )
+
+        assertEquals(1, page.hits.size)
+        assertEquals("1000001942401", page.hits.single().tilcod)
+        assertEquals(1, page.totalCount)
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test
     fun `メンテナンス表示はMaintenanceにする`() = runBlocking {
         server.enqueue(html(fixture("tif_search_form.html"), setCookie = true))
         server.enqueue(html("<html><body>ただいまメンテナンス中です</body></html>"))

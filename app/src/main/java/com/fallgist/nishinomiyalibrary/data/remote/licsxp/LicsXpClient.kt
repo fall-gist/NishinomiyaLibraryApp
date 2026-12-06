@@ -14,6 +14,7 @@ import com.fallgist.nishinomiyalibrary.data.remote.licsxp.parser.ShelfParser
 import com.fallgist.nishinomiyalibrary.data.remote.licsxp.parser.ShelfListParser
 import com.fallgist.nishinomiyalibrary.data.remote.licsxp.parser.SummaryParser
 import com.fallgist.nishinomiyalibrary.data.remote.licsxp.parser.TifSearchResultParser
+import com.fallgist.nishinomiyalibrary.data.remote.licsxp.parser.TifSingleHitParser
 import com.fallgist.nishinomiyalibrary.data.remote.licsxp.parser.UsrReadListParser
 import com.fallgist.nishinomiyalibrary.domain.model.BookDetail
 import com.fallgist.nishinomiyalibrary.domain.model.NewArrival
@@ -77,6 +78,10 @@ class LicsXpClient(
             requireNotMaintenance(html)
             // 0件は結果の表ではなく入力画面が返る。以降の通信は無意味なのでここで打ち切る。
             if (TifSearchResultParser.isZeroResult(html)) return@withExclusiveRequestSequence emptyPage()
+            // 1件だけ該当すると結果の表ではなく書誌詳細の画面が返る。並べ替え・ページ送りは送らない。
+            if (TifSingleHitParser.isSingleHitDetail(html)) {
+                return@withExclusiveRequestSequence singleHitPage(html, query.stock, page)
+            }
             browseSession.updateTokens(html)
 
             if (query.stock != StockFilter.ALL) {
@@ -86,6 +91,10 @@ class LicsXpClient(
                 )
                 requireNotMaintenance(html)
                 if (TifSearchResultParser.isZeroResult(html)) return@withExclusiveRequestSequence emptyPage()
+                // サイトの絞り込みの結果が1件のときも書誌詳細が返る。絞り込み済みなのでそのまま返す。
+                if (TifSingleHitParser.isSingleHitDetail(html)) {
+                    return@withExclusiveRequestSequence singleHitPage(html, StockFilter.ALL, page)
+                }
                 browseSession.updateTokens(html)
             }
 
@@ -146,6 +155,30 @@ class LicsXpClient(
     }
 
     private fun emptyPage() = SearchPage(emptyList(), 0, false)
+
+    /**
+     * 書誌詳細の画面(1件だけ該当)を1件の検索結果にする。[stock] はアプリ側で判定する
+     * (サイトの絞り込みを使えないため)。2ページ目以降は空。currentSort は常に null
+     * (並べ替えの対象が無く、表の見出しも無い)。
+     */
+    private fun singleHitPage(html: String, stock: StockFilter, page: Int): SearchPage {
+        requireNotMaintenance(html)
+        browseSession.updateTokensIfPresent(html)
+        val single = TifSingleHitParser.parse(html)
+        val keep = when (stock) {
+            StockFilter.ALL -> true
+            StockFilter.LENDABLE_ONLY -> single.hit.lendable == true
+            // 推定: 帯出区分に「帯出可」以外が1つでもあれば館内閲覧のみの資料を含むとみなす。
+            // サイトの「館内閲覧のみ」の厳密な条件は未確認。
+            StockFilter.READING_ROOM_ONLY -> single.lendClasses.any { it != "帯出可" }
+        }
+        val hits = if (keep) listOf(single.hit) else emptyList()
+        return SearchPage(
+            hits = if (page >= 2) emptyList() else hits,
+            totalCount = hits.size,
+            hasNext = false,
+        )
+    }
 
     /**
      * 旧キーワード検索(かんたん検索 `WOpacEsSchCmpd`)。現在は使っていない。
