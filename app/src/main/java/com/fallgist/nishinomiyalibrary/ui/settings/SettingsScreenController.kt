@@ -93,11 +93,27 @@ object SettingsContentBuilder {
         )
     }
 
-    fun lastSyncText(log: SyncLog?): String {
+    /**
+     * 最終同期の表示。失敗したメンバーがいれば「（一部失敗: Y 通信エラー）」を添える(複数は「、」でつなぐ)。
+     * 失敗は [SyncLog.details] の `memberId=N:種類` の行から読み、名前は [members] から引く。
+     * メンバーが見つからなければ `memberId=N`。成功なら時刻だけ。
+     */
+    fun lastSyncText(log: SyncLog?, members: List<Member> = emptyList()): String {
         if (log == null) return "まだ同期していません"
         val startedAt = Instant.ofEpochMilli(log.startedAtEpochMillis).atZone(tokyoZone)
-        return syncFormatter.format(startedAt)
+        val time = syncFormatter.format(startedAt)
+        val failures = log.details.lineSequence().mapNotNull { line ->
+            val match = FAILURE_LINE.matchEntire(line.trim()) ?: return@mapNotNull null
+            val type = match.groupValues[2]
+            if (type == "成功") return@mapNotNull null
+            val id = match.groupValues[1]
+            val name = members.firstOrNull { it.id.toString() == id }?.name ?: "memberId=$id"
+            "$name $type"
+        }.toList()
+        return if (failures.isEmpty()) time else "$time（一部失敗: ${failures.joinToString("、")}）"
     }
+
+    private val FAILURE_LINE = Regex("^memberId=(\\d+):(.+)$")
 }
 
 /**
@@ -171,7 +187,7 @@ class SettingsScreenController(
                             memberRows = SettingsContentBuilder.memberRows(combined.memberList),
                             canAddMember = combined.memberList.size < MAX_MEMBERS,
                             settings = combined.settings,
-                            lastSyncText = SettingsContentBuilder.lastSyncText(combined.lastSync),
+                            lastSyncText = SettingsContentBuilder.lastSyncText(combined.lastSync, combined.memberList),
                             lastSyncFailed = combined.lastSync?.succeeded == false,
                             diagnosticLogEnabled = combined.settings.diagnosticLogEnabled,
                             diagnosticLogLineCount = combined.diagnosticEntries.size,

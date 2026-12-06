@@ -55,6 +55,50 @@ class SettingsContentBuilderTest {
         assertEquals("7/20(月) 18:00", SettingsContentBuilder.lastSyncText(log))
     }
 
+    private fun syncLog(details: String) = SyncLog(
+        id = 1,
+        startedAtEpochMillis = ZonedDateTime.of(2026, 12, 6, 16, 0, 0, 0, ZoneId.of("Asia/Tokyo")).toInstant().toEpochMilli(),
+        finishedAtEpochMillis = null,
+        trigger = SyncTrigger.MANUAL,
+        succeeded = false,
+        details = details,
+    )
+
+    private val syncMembers = listOf(
+        Member(1, "X", "#3D6DB5", "11111111", 1),
+        Member(2, "Y", "#3D6DB5", "22222222", 2),
+    )
+
+    @Test
+    fun `最終同期は全員成功なら時刻だけを出す`() {
+        val text = SettingsContentBuilder.lastSyncText(syncLog("memberId=1:成功\nmemberId=2:成功"), syncMembers)
+        assertEquals("12/6(日) 16:00", text)
+        assertEquals("12/6(日) 16:00", SettingsContentBuilder.lastSyncText(syncLog("対象メンバーなし"), syncMembers))
+    }
+
+    @Test
+    fun `最終同期は失敗したメンバーの名前と種類を出し複数は読点でつなぐ`() {
+        assertEquals(
+            "12/6(日) 16:00（一部失敗: Y 通信エラー）",
+            SettingsContentBuilder.lastSyncText(syncLog("memberId=1:成功\nmemberId=2:通信エラー"), syncMembers),
+        )
+        assertEquals(
+            "12/6(日) 16:00（一部失敗: X 認証エラー、Y データ形式エラー(reservations)）",
+            SettingsContentBuilder.lastSyncText(
+                syncLog("memberId=1:認証エラー\nmemberId=2:データ形式エラー(reservations)"),
+                syncMembers,
+            ),
+        )
+    }
+
+    @Test
+    fun `最終同期はメンバーが見つからなければmemberIdで出す`() {
+        assertEquals(
+            "12/6(日) 16:00（一部失敗: memberId=9 不明なエラー）",
+            SettingsContentBuilder.lastSyncText(syncLog("memberId=9:不明なエラー"), syncMembers),
+        )
+    }
+
     @Test
     fun `編集時はパスワード空欄を許し新規は必須のまま`() {
         val form = RegistrationForm(name = "パパ", colorHex = "#3D6DB5", cardNumber = "12345", password = "")

@@ -1,5 +1,6 @@
 package com.fallgist.nishinomiyalibrary.data.repository
 
+import com.fallgist.nishinomiyalibrary.data.diagnostics.DiagnosticLog
 import com.fallgist.nishinomiyalibrary.data.local.AppDatabase
 import com.fallgist.nishinomiyalibrary.data.local.CredentialStore
 import com.fallgist.nishinomiyalibrary.data.local.dao.LoanDao
@@ -53,6 +54,7 @@ class StatusRepositoryImpl @Inject constructor(
     private val bookshelfStateGate: BookshelfStateGate = BookshelfStateGate(),
     private val readingRecordDao: ReadingRecordDao = database.readingRecordDao(),
     private val pickupSubmissionDao: ReservationPickupSubmissionDao = database.reservationPickupSubmissionDao(),
+    private val diagnosticLog: DiagnosticLog? = null,
 ) : StatusRepository {
     private val syncMutex = Mutex()
 
@@ -99,7 +101,9 @@ class StatusRepositoryImpl @Inject constructor(
         )
         val outcomes = mutableListOf<MemberSyncOutcome>()
         for (member in memberDao.getAll()) {
-            outcomes += syncMember(member.id, member.cardNumber)
+            val outcome = syncMember(member.id, member.cardNumber)
+            outcomes += outcome
+            outcome.failureType?.let { diagnosticLog?.record("sync", syncFailureDiagnosticMessage(outcome.memberId, it)) }
         }
 
         val failureCount = outcomes.count { !it.succeeded }
@@ -207,13 +211,7 @@ class StatusRepositoryImpl @Inject constructor(
         readingRecords = readingRecords.map { it.copy(memberId = memberId) },
     )
 
-    private fun Exception.safeFailureType(): String = when (this) {
-        is LibraryError.Network -> "通信エラー"
-        is LibraryError.Auth -> "認証エラー"
-        is LibraryError.Parse -> "データ形式エラー"
-        is LibraryError.Maintenance -> "メンテナンス中"
-        else -> "不明なエラー"
-    }
+    private fun Exception.safeFailureType(): String = syncFailureType()
 
     private data class MemberSyncOutcome(val memberId: Long, val failureType: String?) {
         val succeeded: Boolean get() = failureType == null
@@ -228,6 +226,22 @@ class StatusRepositoryImpl @Inject constructor(
     }
 
 }
+
+/**
+ * 同期の失敗の種類(`sync_logs.details` と診断ログに残す)。例外のメッセージは個人情報を含みうるので使わない。
+ * データ形式エラーだけ、解析に失敗した画面の識別子(固定の定数)を付ける。
+ */
+internal fun Exception.syncFailureType(): String = when (this) {
+    is LibraryError.Network -> "通信エラー"
+    is LibraryError.Auth -> "認証エラー"
+    is LibraryError.Parse -> "データ形式エラー(${screen})"
+    is LibraryError.Maintenance -> "メンテナンス中"
+    else -> "不明なエラー"
+}
+
+/** 診断ログに残す同期失敗の1行。メンバーはIDのみ。カード番号・パスワード・氏名・画面の本文は含めない。 */
+internal fun syncFailureDiagnosticMessage(memberId: Long, failureType: String): String =
+    "memberId=$memberId 失敗: $failureType"
 
 /**
  * 同期時に取消済み(CANCELLED)予約を保存対象から除外する純関数。

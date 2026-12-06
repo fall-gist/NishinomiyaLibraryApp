@@ -313,6 +313,54 @@ class RepositoryAndSyncTest {
     }
 
     @Test
+    fun `データ形式エラーは画面の識別子を詳細と診断ログに残し個人情報は残さない`() = runBlocking {
+        val clock = fixedClock("2030-05-01T18:00:00Z")
+        val member = insertMember("氏名テスト", 1)
+        val password = generatedValue()
+        credentialStore.savePassword(member.id, password)
+        val privateText = generatedValue()
+        val gateway = FakeGateway { _, _ ->
+            throw com.fallgist.nishinomiyalibrary.data.remote.licsxp.LibraryError.Parse("reservations", privateText)
+        }
+        val diagnosticLog = com.fallgist.nishinomiyalibrary.data.diagnostics.DiagnosticLog(clock)
+        diagnosticLog.recording = true
+        val repository = statusRepository(gateway, CountingNotifier(), clock, diagnosticLog)
+
+        assertEquals(SyncResult.Completed(0, 1), repository.syncAll(SyncTrigger.MANUAL))
+
+        val details = repository.lastSync().first()!!.details
+        assertEquals("memberId=${member.id}:データ形式エラー(reservations)", details)
+        val messages = diagnosticLog.entries.value.filter { it.category == "sync" }.map { it.message }
+        assertEquals(listOf("memberId=${member.id} 失敗: データ形式エラー(reservations)"), messages)
+        val all = messages.joinToString(" ")
+        assertFalse(all.contains(member.cardNumber))
+        assertFalse(all.contains(password))
+        assertFalse(all.contains(privateText))
+        assertFalse(all.contains("氏名テスト"))
+    }
+
+    @Test
+    fun `診断ログが記録オフなら同期の失敗は残らない`() = runBlocking {
+        val clock = fixedClock("2030-05-01T18:00:00Z")
+        val member = insertMember("先", 1)
+        credentialStore.savePassword(member.id, generatedValue())
+        val gateway = FakeGateway { _, _ -> throw IllegalStateException("x") }
+        val diagnosticLog = com.fallgist.nishinomiyalibrary.data.diagnostics.DiagnosticLog(clock)
+        val repository = statusRepository(gateway, CountingNotifier(), clock, diagnosticLog)
+
+        repository.syncAll(SyncTrigger.MANUAL)
+
+        assertTrue(diagnosticLog.entries.value.isEmpty())
+    }
+
+    @Test
+    fun `失敗の種類の文字列はParseだけ画面の識別子を付ける`() {
+        assertEquals("データ形式エラー(loans)", com.fallgist.nishinomiyalibrary.data.remote.licsxp.LibraryError.Parse("loans", "d").syncFailureType())
+        assertEquals("メンテナンス中", com.fallgist.nishinomiyalibrary.data.remote.licsxp.LibraryError.Maintenance().syncFailureType())
+        assertEquals("不明なエラー", IllegalStateException("x").syncFailureType())
+    }
+
+    @Test
     fun `部分成功では成功メンバーだけ通知し失敗メンバーのキャッシュを残す`() = runBlocking {
         val clock = fixedClock("2030-05-02T00:00:00Z")
         val successfulMember = insertMember("成功", 0)
@@ -593,6 +641,7 @@ class RepositoryAndSyncTest {
         gateway: LibraryGateway,
         notifier: PostSyncNotifier,
         clock: Clock,
+        diagnosticLog: com.fallgist.nishinomiyalibrary.data.diagnostics.DiagnosticLog? = null,
     ): StatusRepositoryImpl = StatusRepositoryImpl(
         database,
         database.memberDao(),
@@ -605,6 +654,7 @@ class RepositoryAndSyncTest {
         gateway,
         notifier,
         clock,
+        diagnosticLog = diagnosticLog,
     )
 
     private suspend fun insertMember(name: String, sortOrder: Int): MemberEntity {
