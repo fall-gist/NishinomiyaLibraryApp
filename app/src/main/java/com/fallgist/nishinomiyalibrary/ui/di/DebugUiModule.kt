@@ -5,7 +5,11 @@ import com.fallgist.nishinomiyalibrary.data.backup.BackupImportPort
 import com.fallgist.nishinomiyalibrary.data.diagnostics.DiagnosticLog
 import com.fallgist.nishinomiyalibrary.data.local.SettingsStore
 import com.fallgist.nishinomiyalibrary.data.repository.ReservationOperationGate
+import com.fallgist.nishinomiyalibrary.data.sync.ManualSyncHold
+import com.fallgist.nishinomiyalibrary.data.sync.ManualSyncHoldRegistrar
+import com.fallgist.nishinomiyalibrary.data.sync.ManualSyncNetworkHold
 import com.fallgist.nishinomiyalibrary.data.sync.SyncScheduleStarter
+import com.fallgist.nishinomiyalibrary.data.sync.WorkManagerManualSyncHoldRegistrar
 import com.fallgist.nishinomiyalibrary.data.sync.WorkManagerSyncScheduleStarter
 import com.fallgist.nishinomiyalibrary.domain.repository.CalendarRepository
 import com.fallgist.nishinomiyalibrary.domain.repository.BookshelfRepository
@@ -50,6 +54,13 @@ abstract class DebugUiBindingModule {
     @Binds
     @Singleton
     abstract fun bindSyncScheduleStarter(implementation: WorkManagerSyncScheduleStarter): SyncScheduleStarter
+
+    @Binds
+    @Singleton
+    abstract fun bindManualSyncHoldRegistrar(implementation: WorkManagerManualSyncHoldRegistrar): ManualSyncHoldRegistrar
+
+    @Binds
+    abstract fun bindManualSyncHold(implementation: ManualSyncNetworkHold): ManualSyncHold
 }
 
 @Module
@@ -75,7 +86,8 @@ object DebugUiProvisionModule {
     @Singleton
     fun provideSyncUiController(
         statusRepository: StatusRepository,
-    ): SyncUiController = SyncUiController(statusRepository = statusRepository)
+        manualSyncHold: ManualSyncHold,
+    ): SyncUiController = SyncUiController(statusRepository = statusRepository, manualSyncHold = manualSyncHold)
 
     @Provides
     @Singleton

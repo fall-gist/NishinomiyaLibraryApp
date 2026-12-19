@@ -1,5 +1,6 @@
 package com.fallgist.nishinomiyalibrary.ui.sync
 
+import com.fallgist.nishinomiyalibrary.data.sync.ManualSyncHold
 import com.fallgist.nishinomiyalibrary.domain.model.Loan
 import com.fallgist.nishinomiyalibrary.domain.model.Reservation
 import com.fallgist.nishinomiyalibrary.domain.model.ShelfItem
@@ -30,6 +31,7 @@ class SyncUiControllerTest {
     fun requestManualSync_reportsCompletionMessageAndClearsIsSyncing() = runTest {
         val controller = SyncUiController(
             statusRepository = FakeStatusRepository(syncResult = SyncResult.Completed(2, 0)),
+            manualSyncHold = FakeManualSyncHold(),
             dispatcher = UnconfinedTestDispatcher(testScheduler),
         )
 
@@ -44,6 +46,7 @@ class SyncUiControllerTest {
     fun requestManualSync_partialFailure_reportsFailedMemberCount() = runTest {
         val controller = SyncUiController(
             statusRepository = FakeStatusRepository(syncResult = SyncResult.Completed(3, 2)),
+            manualSyncHold = FakeManualSyncHold(),
             dispatcher = UnconfinedTestDispatcher(testScheduler),
         )
 
@@ -57,6 +60,7 @@ class SyncUiControllerTest {
     fun requestManualSync_exception_reportsFailureMessageAndClearsIsSyncing() = runTest {
         val controller = SyncUiController(
             statusRepository = FakeStatusRepository(throwOnSync = true),
+            manualSyncHold = FakeManualSyncHold(),
             dispatcher = UnconfinedTestDispatcher(testScheduler),
         )
 
@@ -71,6 +75,7 @@ class SyncUiControllerTest {
     fun consumeMessage_withMatchingId_clearsMessage() = runTest {
         val controller = SyncUiController(
             statusRepository = FakeStatusRepository(syncResult = SyncResult.Completed(1, 0)),
+            manualSyncHold = FakeManualSyncHold(),
             dispatcher = UnconfinedTestDispatcher(testScheduler),
         )
 
@@ -87,6 +92,7 @@ class SyncUiControllerTest {
     fun consumeMessage_withStaleId_doesNotClearNewerMessage() = runTest {
         val controller = SyncUiController(
             statusRepository = FakeStatusRepository(syncResult = SyncResult.Completed(1, 0)),
+            manualSyncHold = FakeManualSyncHold(),
             dispatcher = UnconfinedTestDispatcher(testScheduler),
         )
 
@@ -110,6 +116,7 @@ class SyncUiControllerTest {
         val status = FakeStatusRepository(syncResult = SyncResult.Completed(0, 0), gate = gate)
         val controller = SyncUiController(
             statusRepository = status,
+            manualSyncHold = FakeManualSyncHold(),
             dispatcher = UnconfinedTestDispatcher(testScheduler),
         )
 
@@ -128,6 +135,68 @@ class SyncUiControllerTest {
 
         assertEquals(1, status.syncCallCount)
         assertFalse(controller.state.value.isSyncing)
+    }
+
+    @Test
+    fun requestManualSync_runsSyncOnceInsideHold() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val status = FakeStatusRepository(syncResult = SyncResult.Completed(0, 0), gate = gate)
+        val hold = FakeManualSyncHold()
+        val controller = SyncUiController(
+            statusRepository = status,
+            manualSyncHold = hold,
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+        )
+
+        controller.requestManualSync()
+        runCurrent()
+        // 同期がgateで止まっている間はholdの内側。
+        assertEquals(1, status.syncCallCount)
+        assertTrue(hold.active)
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertFalse(hold.active)
+        assertEquals(1, hold.enterCount)
+        assertEquals(1, status.syncCallCount)
+    }
+
+    @Test
+    fun requestManualSync_reentrantCall_doesNotEnterHold() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val status = FakeStatusRepository(syncResult = SyncResult.Completed(0, 0), gate = gate)
+        val hold = FakeManualSyncHold()
+        val controller = SyncUiController(
+            statusRepository = status,
+            manualSyncHold = hold,
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+        )
+
+        controller.requestManualSync()
+        runCurrent()
+        controller.requestManualSync()
+        runCurrent()
+
+        assertEquals(1, hold.enterCount)
+        gate.complete(Unit)
+        advanceUntilIdle()
+    }
+
+    private class FakeManualSyncHold : ManualSyncHold {
+        var active = false
+            private set
+        var enterCount = 0
+            private set
+
+        override suspend fun <T> during(block: suspend () -> T): T {
+            enterCount++
+            active = true
+            try {
+                return block()
+            } finally {
+                active = false
+            }
+        }
     }
 
     private class FakeStatusRepository(

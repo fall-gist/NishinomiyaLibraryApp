@@ -1,5 +1,6 @@
 package com.fallgist.nishinomiyalibrary.ui.sync
 
+import com.fallgist.nishinomiyalibrary.data.sync.ManualSyncHold
 import com.fallgist.nishinomiyalibrary.domain.repository.StatusRepository
 import com.fallgist.nishinomiyalibrary.domain.repository.SyncResult
 import com.fallgist.nishinomiyalibrary.domain.repository.SyncTrigger
@@ -35,6 +36,8 @@ data class SyncMessage(val id: Long, val text: String)
  */
 class SyncUiController(
     private val statusRepository: StatusRepository,
+    // 必須引数: 既定値(黙ったno-op)にすると、DIでの渡し忘れに気づけなくなる。
+    private val manualSyncHold: ManualSyncHold,
     dispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
     private val _state = MutableStateFlow(SyncUiState())
@@ -65,7 +68,8 @@ class SyncUiController(
         // Snackbarで二重に知らせると冗長になる。
         _state.update { it.copy(isSyncing = true) }
         try {
-            val result = statusRepository.syncAll(SyncTrigger.MANUAL)
+            // 手動同期のあいだだけ、裏に回っても通信を止められないようワーカーを併走させる。
+            val result = manualSyncHold.during { statusRepository.syncAll(SyncTrigger.MANUAL) }
             _state.update { it.copy(message = nextMessage(manualSyncMessage(result))) }
         } catch (exception: CancellationException) {
             throw exception
